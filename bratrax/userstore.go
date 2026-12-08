@@ -265,10 +265,10 @@ func (s *UserStore) SetLastClientID(ctx context.Context, userID int, clientID st
 	return nil
 }
 
-// UpdateLastLogin stamps last_login_at on a successful login. The CRM rolls this
-// up per workspace (MAX across the workspace's users) to surface login-quiet
-// workspaces. Once per login is enough: the 24h JWT TTL means active users
-// re-auth roughly daily, so no per-request throttling is needed.
+// UpdateLastLogin stamps last_login_at on a successful password login. Sessions
+// last 14 days and slide (refreshSession), so this is NOT a usage signal: an
+// active user may not log in for months. Usage is last_active_at, stamped by
+// activityTracker.
 func (s *UserStore) UpdateLastLogin(ctx context.Context, userID int) error {
 	_, err := s.db.ExecContext(ctx,
 		"UPDATE rill_users SET last_login_at = NOW() WHERE id = $1",

@@ -114,7 +114,7 @@ func RegisterHandlers(mux *http.ServeMux, logger *zap.Logger, ensureReady Ensure
 	// switcher) resolve Shopify session tokens too. Wired after construction
 	// because the mapper depends on authSvc, not the other way round.
 	authSvc.WithSessionResolver(authMapper).WithDemoClientSlug(cfg.DemoClientSlug)
-	authMapper.WithSessionRefresh(authSvc)
+	authMapper.WithSessionRefresh(authSvc).WithActivityTracking(store.DB())
 
 	// Local health endpoint — confirms the proxy layer is alive.
 	healthHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

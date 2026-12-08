@@ -61,6 +61,9 @@ type AuthMapper struct {
 
 	// sessions, when set, re-issues cookies older than sessionRefreshAfter.
 	sessions *AuthService
+
+	// activity, when set, stamps last_active_at; see WithActivityTracking.
+	activity *activityTracker
 }
 
 // WithSessionRefresh lets the middleware re-issue an ageing session cookie
@@ -228,6 +231,7 @@ func (a *AuthMapper) Middleware(next http.Handler) http.Handler {
 		if a.sessions != nil && bearerToken == "" {
 			a.sessions.refreshSession(w, user, claims.IssuedAt)
 		}
+		a.activity.touch(user)
 
 		// 5+6. Strip incoming identity headers (anti-spoofing) and set ours.
 		applyIdentityHeaders(r, user, client)
@@ -277,6 +281,7 @@ func (a *AuthMapper) serveShopifySession(w http.ResponseWriter, r *http.Request,
 	user, client, err := a.resolveShopifySessionDetailed(r, token)
 	switch {
 	case err == nil:
+		a.activity.touch(user)
 		applyIdentityHeaders(r, user, client)
 		next.ServeHTTP(w, r)
 		return true

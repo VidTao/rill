@@ -77,6 +77,10 @@ func InstanceRouterMiddleware(next http.Handler, authMapper *AuthMapper, ensure 
 			return
 		}
 
+		// Dashboard queries come straight here, never through
+		// AuthMapper.Middleware, so viewing dashboards is recorded here.
+		authMapper.activity.touch(user)
+
 		// Demo users get a fixed lifetime budget of AI prompts on the platform
 		// key. Checked before ensure() so an exhausted request never reaches the
 		// runtime, and therefore never reaches Anthropic.

@@ -4,194 +4,45 @@
   import {
     listAllClients,
     enableMultiStoreForClient,
-    getClientsSummary,
     type SuperadminClientRow,
-    type ClientFilters,
-    type ClientsSummary,
-    type ClientStatus,
   } from "$lib/bratrax/superadmins/api";
+  import {
+    exactTime,
+    lastActiveColor,
+    lastActiveLabel,
+  } from "$lib/bratrax/superadmins/activity";
 
   let clients: SuperadminClientRow[] = [];
-  let summary: ClientsSummary | null = null;
   let topError = "";
   let loading = true;
 
-  // --- Status taxonomy (mirrors backend derive_status) ----------------------
-  // icon + label + the text color and row-stripe color per state. Colors are
-  // CSS vars so they flip correctly between light/dark themes. `acidText` uses
-  // the olive-on-cream fallback in light theme (raw acid fails AA as text).
-  const STATUS_META: Record<
-    ClientStatus,
-    { icon: string; label: string; color: string; stripe: string | null }
-  > = {
-    needs_handoff: {
-      icon: "⚠",
-      label: "Needs handoff",
-      color: "var(--color-acid-text)",
-      stripe: "var(--bratrax-acid)",
-    },
-    stuck: {
-      icon: "⚠",
-      label: "Stuck",
-      color: "var(--bratrax-tomato)",
-      stripe: "var(--bratrax-tomato)",
-    },
-    error: {
-      icon: "✕",
-      label: "Error",
-      color: "var(--bratrax-tomato)",
-      stripe: "var(--bratrax-tomato)",
-    },
-    cancelled: {
-      icon: "◐",
-      label: "Cancelled",
-      color: "var(--bratrax-lavender)",
-      stripe: "var(--bratrax-lavender)",
-    },
-    expired: {
-      icon: "◌",
-      label: "Expired",
-      color: "var(--bratrax-text-muted)",
-      stripe: "var(--bratrax-gray)",
-    },
-    running: {
-      icon: "▶",
-      label: "Running",
-      color: "var(--bratrax-cyan)",
-      stripe: null,
-    },
-    waiting: {
-      icon: "⏸",
-      label: "Waiting",
-      color: "var(--bratrax-text-muted)",
-      stripe: null,
-    },
-    healthy: {
-      icon: "●",
-      label: "Healthy",
-      color: "var(--color-acid-text)",
-      stripe: "var(--bratrax-acid)",
-    },
-  };
-
-  // Triage priority — lower sorts to the top. Urgent states surface first.
-  const STATUS_PRIORITY: Record<ClientStatus, number> = {
-    error: 0,
-    stuck: 1,
-    needs_handoff: 2,
-    cancelled: 3,
-    expired: 4,
-    running: 5,
-    waiting: 6,
-    healthy: 7,
-  };
-
-  // --- Tiles double as the status filter ------------------------------------
-  // Each non-Total tile maps to a set of statuses; clicking applies ?status=.
-  type TileKey =
-    | "total"
-    | "needs_attention"
-    | "healthy"
-    | "cancelled_or_expired";
-  const TILE_STATUSES: Record<Exclude<TileKey, "total">, ClientStatus[]> = {
-    needs_attention: ["needs_handoff", "stuck", "error"],
-    healthy: ["healthy"],
-    cancelled_or_expired: ["cancelled", "expired"],
-  };
-  const TILES: { key: TileKey; label: string; accent: string | null }[] = [
-    { key: "total", label: "Total", accent: null },
-    {
-      key: "needs_attention",
-      label: "Needs attention",
-      accent: "var(--bratrax-tomato)",
-    },
-    { key: "healthy", label: "Healthy", accent: "var(--bratrax-acid)" },
-    {
-      key: "cancelled_or_expired",
-      label: "Cancelled / expired",
-      accent: "var(--bratrax-lavender)",
-    },
+  // --- Tabs + search (all client-side; the list endpoint returns every client)
+  type Tab = "active" | "inactive";
+  const TABS: { key: Tab; label: string }[] = [
+    { key: "active", label: "Active" },
+    { key: "inactive", label: "Not active" },
   ];
-  function tileValue(key: TileKey): number | undefined {
-    if (!summary) return undefined;
-    if (key === "total") return summary.total;
-    if (key === "needs_attention") return summary.needs_attention;
-    if (key === "healthy") return summary.healthy;
-    return summary.cancelled_or_expired;
-  }
-  let activeTile: TileKey = "total";
-
-  // --- Secondary filters ----------------------------------------------------
-  const STEPS = [
-    "payment_pending",
-    "created",
-    "embed_pending",
-    "platforms_connected",
-    "activating",
-    "compiling",
-    "deploying",
-    "extracting",
-    "ready",
-    "error",
-  ];
-  const SUB_STATUSES = [
-    "active",
-    "past_due",
-    "cancelled",
-    "paused",
-    "expired",
-    "inactive",
-  ];
-
-  let selectedSteps = new Set<string>();
-  let subStatus = "";
-  let paid = "";
-  let stuckHours: number | null = null;
+  let tab: Tab = "active";
   let search = "";
-  let stepMenuOpen = false;
 
-  // --- Sorting (client-side) ------------------------------------------------
-  type SortKey = "company" | "status" | "stuck";
-  let sortKey: SortKey = "status";
-  let sortDir: "asc" | "desc" = "asc";
+  // --- Sorting ---------------------------------------------------------------
+  type SortKey = "company" | "account" | "last_active" | "users" | "signed_up";
+  let sortKey: SortKey = "last_active";
+  let sortDir: "asc" | "desc" = "desc";
 
-  // --- Multi-store promotion (preserved) ------------------------------------
+  // --- Multi-store promotion -------------------------------------------------
   let confirmOpen = false;
   let confirmTarget: SuperadminClientRow | null = null;
   let enabling = false;
   let openMenuId: string | null = null;
 
-  onMount(() => {
-    loadSummary();
-    loadClients();
-  });
-
-  async function loadSummary() {
-    try {
-      summary = await getClientsSummary();
-    } catch {
-      summary = null;
-    }
-  }
-
-  function currentFilters(): ClientFilters {
-    const f: ClientFilters = {};
-    if (selectedSteps.size) f.step = [...selectedSteps];
-    if (subStatus) f.subscription_status = [subStatus];
-    if (activeTile !== "total") f.status = TILE_STATUSES[activeTile];
-    if (paid === "true" || paid === "false") f.paid = paid;
-    if (search.trim()) f.search = search.trim();
-    if (stuckHours != null && !Number.isNaN(stuckHours))
-      f.stuck_hours = stuckHours;
-    return f;
-  }
+  onMount(loadClients);
 
   async function loadClients() {
     topError = "";
     loading = true;
     try {
-      const data = await listAllClients(currentFilters());
-      clients = data.clients;
+      clients = (await listAllClients()).clients;
     } catch (e: any) {
       topError = e?.message ?? "Failed to load clients";
     } finally {
@@ -199,91 +50,69 @@
     }
   }
 
-  let debounceTimer: ReturnType<typeof setTimeout>;
-  function scheduleReload() {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(loadClients, 250);
-  }
+  $: needle = search.trim().toLowerCase();
+  $: matching = needle
+    ? clients.filter(
+        (c) =>
+          c.company_name?.toLowerCase().includes(needle) ||
+          c.admin_email?.toLowerCase().includes(needle),
+      )
+    : clients;
+  $: activeCount = matching.filter((c) => c.is_active).length;
+  $: inactiveCount = matching.length - activeCount;
 
-  function selectTile(tile: TileKey) {
-    activeTile = activeTile === tile ? "total" : tile;
-    loadClients();
-  }
-
-  function toggleStep(step: string) {
-    if (selectedSteps.has(step)) selectedSteps.delete(step);
-    else selectedSteps.add(step);
-    selectedSteps = selectedSteps;
-    scheduleReload();
-  }
-
-  function clearFilters() {
-    selectedSteps = new Set();
-    subStatus = "";
-    paid = "";
-    stuckHours = null;
-    search = "";
-    activeTile = "total";
-    loadClients();
-  }
-
-  $: hasFilters =
-    selectedSteps.size > 0 ||
-    !!subStatus ||
-    !!paid ||
-    stuckHours != null ||
-    !!search.trim() ||
-    activeTile !== "total";
-
-  // --- Sorting --------------------------------------------------------------
   function setSort(key: SortKey) {
     if (sortKey === key) {
       sortDir = sortDir === "asc" ? "desc" : "asc";
     } else {
       sortKey = key;
-      sortDir = key === "stuck" ? "desc" : "asc";
+      // Text columns read naturally A→Z; numbers and dates newest/largest first.
+      sortDir = key === "company" || key === "account" ? "asc" : "desc";
     }
   }
 
-  $: sortedClients = [...clients].sort((a, b) => {
-    let av: string | number;
-    let bv: string | number;
-    if (sortKey === "company") {
-      av = a.company_name?.toLowerCase() ?? "";
-      bv = b.company_name?.toLowerCase() ?? "";
-    } else if (sortKey === "status") {
-      av = STATUS_PRIORITY[a.status] ?? 99;
-      bv = STATUS_PRIORITY[b.status] ?? 99;
-      // Tie-break by step age so the longest-waiting urgent row floats up.
-      if (av === bv) {
-        const ah = a.step_age_hours ?? -1;
-        const bh = b.step_age_hours ?? -1;
-        return bh - ah;
-      }
-    } else {
-      av = a.step_age_hours ?? -1;
-      bv = b.step_age_hours ?? -1;
-    }
-    if (av < bv) return sortDir === "asc" ? -1 : 1;
-    if (av > bv) return sortDir === "asc" ? 1 : -1;
-    return 0;
-  });
-
-  // --- Display helpers ------------------------------------------------------
-  function stuckLabel(c: SuperadminClientRow): string {
-    if (c.step_age_hours == null) return "—";
-    const h = c.step_age_hours;
-    if (h < 1) return `${Math.round(h * 60)}m`;
-    return `${Math.round(h)}h`;
+  function time(iso: string | null): number {
+    const t = iso ? new Date(iso).getTime() : NaN;
+    return Number.isNaN(t) ? -Infinity : t;
   }
 
-  // Color-temperature scaling on the Stuck column.
-  function stuckColor(c: SuperadminClientRow): string {
-    const h = c.step_age_hours;
-    if (h == null) return "var(--bratrax-text-muted)";
-    if (h >= 72) return "var(--bratrax-tomato)";
-    if (h >= 24) return "var(--bratrax-text-headline)";
-    return "var(--bratrax-text-body)";
+  function sortValue(c: SuperadminClientRow): string | number {
+    switch (sortKey) {
+      case "company":
+        return c.company_name?.toLowerCase() ?? "";
+      case "account":
+        return c.account_label;
+      case "last_active":
+        return time(c.workspace_last_seen);
+      case "users":
+        return c.user_count;
+      case "signed_up":
+        return time(c.signed_up_at);
+    }
+  }
+
+  $: rows = matching
+    .filter((c) => c.is_active === (tab === "active"))
+    .sort((a, b) => {
+      const av = sortValue(a);
+      const bv = sortValue(b);
+      if (av < bv) return sortDir === "asc" ? -1 : 1;
+      if (av > bv) return sortDir === "asc" ? 1 : -1;
+      return 0;
+    });
+
+  function arrow(key: SortKey): string {
+    if (sortKey !== key) return "↕";
+    return sortDir === "asc" ? "↑" : "↓";
+  }
+
+  function fmtDate(iso: string | null): string {
+    if (!iso) return "—";
+    return new Date(iso).toLocaleDateString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
   }
 
   // Track which row was just copied so the button can show "Copied" feedback.
@@ -298,7 +127,6 @@
     copyResetTimer = setTimeout(() => (copiedClientId = null), 1500);
   }
 
-  // --- Multi-store handlers -------------------------------------------------
   function requestEnable(c: SuperadminClientRow, e: Event) {
     e.stopPropagation();
     openMenuId = null;
@@ -359,45 +187,10 @@
       </div>
       <h1 class="text-2xl font-black text-bratrax-text-headline">Clients</h1>
       <p class="mt-2 text-sm font-light text-bratrax-text-body">
-        Read-only status of every customer workspace. Each row carries one
-        computed status; the four most urgent surface at the top. Click a tile
-        to scope the table, click a row for full detail.
+        Active clients finished setup and still have access. Last active is when
+        the client's own people last used Bratrax; your superadmin visits and
+        Inceptly staff don't count.
       </p>
-    </div>
-
-    <!-- Summary tiles — double as the status filter -->
-    <div class="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-      {#each TILES as tile (tile.key)}
-        <button
-          type="button"
-          on:click={() => selectTile(tile.key)}
-          class="relative border border-bratrax-border px-4 py-3 text-left transition-colors hover:bg-bratrax-surface"
-          class:is-active={activeTile === tile.key}
-          class:bg-bratrax-surface={activeTile === tile.key}
-          class:bg-bratrax-bg={activeTile !== tile.key}
-          style={activeTile === tile.key
-            ? `box-shadow: inset 0 0 0 2px ${tile.accent ?? "var(--bratrax-acid)"}`
-            : ""}
-        >
-          <span
-            class="absolute left-0 right-0 top-0"
-            style={`background: ${tile.accent ?? "transparent"}; height: ${activeTile === tile.key ? "5px" : "3px"}`}
-          ></span>
-          <div
-            class="font-mono text-[9px] font-bold uppercase tracking-[1px]"
-            class:text-bratrax-text-muted={activeTile !== tile.key}
-            class:text-bratrax-text-headline={activeTile === tile.key}
-          >
-            {tile.label}
-          </div>
-          <div
-            class="mt-1 text-2xl font-black leading-none"
-            style={`color: ${tile.accent ?? "var(--bratrax-text-headline)"}`}
-          >
-            {summary ? (tileValue(tile.key) ?? 0) : "…"}
-          </div>
-        </button>
-      {/each}
     </div>
 
     {#if topError}
@@ -411,110 +204,43 @@
       </div>
     {/if}
 
-    <!-- Secondary filters -->
-    <div class="mb-4 flex flex-wrap items-end gap-3 font-mono text-[10px]">
-      <div class="relative">
-        <div class="mb-1 uppercase tracking-[1px] text-bratrax-text-muted">
-          Step
-        </div>
-        <button
-          type="button"
-          on:click|stopPropagation={() => (stepMenuOpen = !stepMenuOpen)}
-          class="border border-bratrax-border bg-bratrax-bg px-2 py-1 text-bratrax-text-body"
-        >
-          {selectedSteps.size ? `${selectedSteps.size} selected` : "All"} ▾
-        </button>
-        {#if stepMenuOpen}
-          <div
-            class="absolute z-10 mt-1 max-h-64 w-52 overflow-y-auto border border-bratrax-border bg-bratrax-surface p-2 shadow-lg"
-            on:click|stopPropagation
-            on:keydown|stopPropagation
-            role="menu"
-            tabindex="-1"
+    <!-- Tabs + search -->
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div class="flex" role="tablist">
+        {#each TABS as t (t.key)}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === t.key}
+            on:click={() => (tab = t.key)}
+            class="relative border border-bratrax-border px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-[1.5px] first:border-r-0"
+            class:bg-bratrax-bg={tab === t.key}
+            class:text-bratrax-text-headline={tab === t.key}
+            class:text-bratrax-text-muted={tab !== t.key}
           >
-            {#each STEPS as step}
-              <label
-                class="flex cursor-pointer items-center gap-2 px-1 py-1 hover:bg-bratrax-bg"
-              >
-                <input
-                  type="checkbox"
-                  checked={selectedSteps.has(step)}
-                  on:change={() => toggleStep(step)}
-                />
-                <span>{step}</span>
-              </label>
-            {/each}
-          </div>
-        {/if}
+            {#if tab === t.key}
+              <span
+                class="absolute left-0 right-0 top-0 h-[3px] bg-bratrax-acid"
+              ></span>
+            {/if}
+            {t.label}
+            <span class="ml-1 font-normal"
+              >{loading
+                ? "…"
+                : t.key === "active"
+                  ? activeCount
+                  : inactiveCount}</span
+            >
+          </button>
+        {/each}
       </div>
 
-      <div>
-        <div class="mb-1 uppercase tracking-[1px] text-bratrax-text-muted">
-          Subscription
-        </div>
-        <select
-          bind:value={subStatus}
-          on:change={loadClients}
-          class="border border-bratrax-border bg-bratrax-bg px-2 py-1 text-bratrax-text-body"
-        >
-          <option value="">All</option>
-          {#each SUB_STATUSES as s}
-            <option value={s}>{s}</option>
-          {/each}
-        </select>
-      </div>
-
-      <div>
-        <div class="mb-1 uppercase tracking-[1px] text-bratrax-text-muted">
-          Paid
-        </div>
-        <select
-          bind:value={paid}
-          on:change={loadClients}
-          class="border border-bratrax-border bg-bratrax-bg px-2 py-1 text-bratrax-text-body"
-        >
-          <option value="">Any</option>
-          <option value="true">Yes</option>
-          <option value="false">No</option>
-        </select>
-      </div>
-
-      <div>
-        <div class="mb-1 uppercase tracking-[1px] text-bratrax-text-muted">
-          Stuck &gt; (hrs)
-        </div>
-        <input
-          type="number"
-          min="0"
-          bind:value={stuckHours}
-          on:input={scheduleReload}
-          placeholder="—"
-          class="w-20 border border-bratrax-border bg-bratrax-bg px-2 py-1 text-bratrax-text-body"
-        />
-      </div>
-
-      <div class="min-w-[180px] flex-1">
-        <div class="mb-1 uppercase tracking-[1px] text-bratrax-text-muted">
-          Search
-        </div>
-        <input
-          type="text"
-          bind:value={search}
-          on:input={scheduleReload}
-          placeholder="company or admin email"
-          class="w-full border border-bratrax-border bg-bratrax-bg px-2 py-1 text-bratrax-text-body"
-        />
-      </div>
-
-      {#if hasFilters}
-        <button
-          type="button"
-          on:click={clearFilters}
-          class="pb-1 text-bratrax-acid underline"
-        >
-          Clear filters
-        </button>
-      {/if}
+      <input
+        type="text"
+        bind:value={search}
+        placeholder="Search company or admin email"
+        class="w-72 border border-bratrax-border bg-bratrax-bg px-2 py-1.5 font-mono text-[11px] text-bratrax-text-body"
+      />
     </div>
 
     <!-- List -->
@@ -524,26 +250,21 @@
           <div class="h-12 animate-pulse bg-bratrax-bg"></div>
         {/each}
       </div>
-    {:else if sortedClients.length === 0}
+    {:else if rows.length === 0}
       <div
         class="border border-bratrax-border bg-bratrax-bg px-4 py-8 text-center font-mono text-[11px] text-bratrax-text-muted"
       >
-        No clients match these filters.
-        {#if hasFilters}
-          <button
-            type="button"
-            on:click={clearFilters}
-            class="ml-1 text-bratrax-acid underline"
-          >
-            Clear filters
-          </button>
-        {/if}
+        {needle
+          ? "No clients match this search."
+          : tab === "active"
+            ? "No active clients."
+            : "No inactive clients."}
       </div>
     {:else}
       <div class="border border-bratrax-border bg-bratrax-bg">
         <!-- header row -->
         <div
-          class="client-row border-b border-bratrax-border font-mono text-[10px] font-bold uppercase tracking-[2px] text-bratrax-text-muted"
+          class="client-row whitespace-nowrap border-b border-bratrax-border font-mono text-[10px] font-bold uppercase tracking-[2px] text-bratrax-text-muted"
         >
           <div></div>
           <button
@@ -551,34 +272,40 @@
             class="px-3 py-3 text-left"
             on:click={() => setSort("company")}
           >
-            Company {sortKey === "company"
-              ? sortDir === "asc"
-                ? "↑"
-                : "↓"
-              : "↕"}
+            Company {arrow("company")}
           </button>
           <button
             type="button"
             class="px-3 py-3 text-left"
-            on:click={() => setSort("status")}
+            on:click={() => setSort("account")}
           >
-            Status {sortKey === "status"
-              ? sortDir === "asc"
-                ? "↑"
-                : "↓"
-              : "↕"}
+            Account {arrow("account")}
           </button>
           <button
             type="button"
             class="px-3 py-3 text-left"
-            on:click={() => setSort("stuck")}
+            on:click={() => setSort("last_active")}
           >
-            Stuck {sortKey === "stuck" ? (sortDir === "asc" ? "↑" : "↓") : "↕"}
+            Last active {arrow("last_active")}
+          </button>
+          <button
+            type="button"
+            class="px-3 py-3 text-right"
+            on:click={() => setSort("users")}
+          >
+            Users {arrow("users")}
+          </button>
+          <button
+            type="button"
+            class="px-3 py-3 text-left"
+            on:click={() => setSort("signed_up")}
+          >
+            Signed up {arrow("signed_up")}
           </button>
           <div></div>
         </div>
 
-        {#each sortedClients as c (c.client_id)}
+        {#each rows as c (c.client_id)}
           <div
             class="client-row group cursor-pointer border-b border-bratrax-border/50 last:border-b-0 hover:bg-bratrax-surface"
             on:click={() => openDetail(c)}
@@ -586,14 +313,14 @@
             role="button"
             tabindex="0"
           >
-            <!-- left stripe -->
+            <!-- left stripe: setup problem -->
             <div
               class="self-stretch"
-              style={`background: ${STATUS_META[c.status]?.stripe ?? "transparent"}`}
+              style={`background: ${c.setup_problem ? "var(--bratrax-tomato)" : "transparent"}`}
             ></div>
 
             <!-- company + admin -->
-            <div class="px-3 py-3">
+            <div class="min-w-0 px-3 py-3">
               <div
                 class="font-mono text-[13px] font-bold text-bratrax-text-headline"
               >
@@ -605,8 +332,18 @@
                     MULTI-STORE
                   </span>
                 {/if}
+                {#if c.setup_problem}
+                  <span
+                    class="ml-1 inline-block border border-bratrax-tomato/50 px-1 py-0.5 align-middle text-[8px] uppercase text-bratrax-tomato"
+                    title={c.setup_problem}
+                  >
+                    ⚠ setup {c.status === "error" ? "error" : "stuck"}
+                  </span>
+                {/if}
               </div>
-              <div class="mt-0.5 font-mono text-[11px] text-bratrax-text-muted">
+              <div
+                class="mt-0.5 truncate font-mono text-[11px] text-bratrax-text-muted"
+              >
                 {c.admin_email ?? "no admin"}{c.admin_name
                   ? ` · ${c.admin_name}`
                   : ""}
@@ -631,34 +368,36 @@
               </div>
             </div>
 
-            <!-- status -->
+            <!-- account -->
             <div
-              class="px-3 py-3 font-mono text-[12px] font-bold uppercase tracking-[1.2px]"
+              class="whitespace-nowrap px-3 py-3 font-mono text-[11px] font-bold uppercase tracking-[1px]"
+              class:text-bratrax-text-headline={c.is_active}
+              class:text-bratrax-text-muted={!c.is_active}
             >
-              <span
-                class="flex items-center gap-1.5"
-                style={`color: ${STATUS_META[c.status]?.color}`}
-              >
-                <span class="w-3.5 text-center not-italic"
-                  >{STATUS_META[c.status]?.icon}</span
-                >
-                {STATUS_META[c.status]?.label ?? c.status}
-              </span>
-              {#if c.status_sub_label}
-                <span
-                  class="mt-0.5 block pl-5 text-[11px] font-normal normal-case tracking-normal text-bratrax-text-muted"
-                >
-                  {c.status_sub_label}
-                </span>
-              {/if}
+              {c.account_label}
             </div>
 
-            <!-- stuck -->
+            <!-- last active -->
             <div
-              class="whitespace-nowrap px-3 py-3 font-mono text-[13px]"
-              style={`color: ${stuckColor(c)}`}
+              class="whitespace-nowrap px-3 py-3 font-mono text-[13px] font-bold"
+              style={`color: ${lastActiveColor(c.workspace_last_seen)}`}
+              title={exactTime(c.workspace_last_seen)}
             >
-              {stuckLabel(c)}
+              {lastActiveLabel(c.workspace_last_seen)}
+            </div>
+
+            <!-- users -->
+            <div
+              class="px-3 py-3 text-right font-mono text-[12px] text-bratrax-text-body"
+            >
+              {c.user_count}
+            </div>
+
+            <!-- signed up -->
+            <div
+              class="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-bratrax-text-muted"
+            >
+              {fmtDate(c.signed_up_at)}
             </div>
 
             <!-- overflow -->
@@ -703,8 +442,8 @@
       </div>
 
       <div class="mt-3 font-mono text-[10px] text-bratrax-text-muted">
-        {sortedClients.length} client{sortedClients.length === 1 ? "" : "s"}
-        {#if sortedClients.length >= 500}· showing first 500{/if}
+        {rows.length} client{rows.length === 1 ? "" : "s"}
+        {#if clients.length >= 500}· list capped at 500{/if}
       </div>
     {/if}
   </div>
@@ -768,10 +507,10 @@
 {/if}
 
 <style>
-  /* stripe / company / status / stuck / overflow */
+  /* stripe / company / account / last active / users / signed up / overflow */
   .client-row {
     display: grid;
-    grid-template-columns: 4px 1fr 280px 90px 56px;
+    grid-template-columns: 4px 1fr 125px 170px 100px 140px 56px;
     align-items: center;
   }
 </style>

@@ -10,6 +10,11 @@
   } from "$lib/bratrax/superadmins/api";
   import ClientEmailAutomations from "$lib/bratrax/superadmins/ClientEmailAutomations.svelte";
   import ClientEmailHistory from "$lib/bratrax/superadmins/ClientEmailHistory.svelte";
+  import {
+    exactTime,
+    lastActiveColor,
+    lastActiveLabel,
+  } from "$lib/bratrax/superadmins/activity";
 
   const clientId = $page.params.client_id;
 
@@ -112,17 +117,6 @@
     });
   }
 
-  function relativeTime(iso: string | null): string {
-    if (!iso) return "— tracking pending";
-    const then = new Date(iso).getTime();
-    if (Number.isNaN(then)) return "— tracking pending";
-    const days = Math.floor((Date.now() - then) / 86400000);
-    if (days <= 0) return "today";
-    if (days === 1) return "yesterday";
-    if (days < 30) return `${days} days ago`;
-    return fmtDate(iso);
-  }
-
   // Normalize the external-landing-pages alias: connected_platforms stores
   // either "external_pages" (legacy) or "funnelish" (builder sub-picker); the
   // registry id is "external_pages". Mirrors the /onboard/me read-time rewrite.
@@ -170,6 +164,22 @@
     : "var(--bratrax-border)";
 
   $: stepIndex = detail ? STEP_FLOW.indexOf(detail.onboarding.step ?? "") : -1;
+
+  // Once setup is done, Onboarding + Connections fold into one summary line.
+  $: setupDone =
+    detail?.onboarding.step === "ready" && detail?.status !== "error";
+  let showSetup = false;
+  $: connectedCount = [...primaryIntegrations, ...optionalIntegrations].filter(
+    (i) => connectionByPlatform.has(i.id),
+  ).length;
+
+  // People whose activity counts first, then most recently active.
+  const when = (iso: string | null) => (iso ? new Date(iso).getTime() : 0);
+  $: teamByActivity = [...(detail?.team ?? [])].sort(
+    (a, b) =>
+      Number(b.counts_toward_activity) - Number(a.counts_toward_activity) ||
+      when(b.last_active_at) - when(a.last_active_at),
+  );
 
   $: extractionLabel = (() => {
     const es = detail?.onboarding.extraction_status;
@@ -220,9 +230,32 @@
               ? "enabled"
               : "not enabled"}
           </div>
+          <!-- Activity + account: the page's headline -->
+          <div
+            class="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1 font-mono text-[12px]"
+          >
+            <span class="uppercase tracking-[1px] text-bratrax-text-muted"
+              >Last active</span
+            >
+            <span
+              class="text-lg font-black"
+              style={`color: ${lastActiveColor(detail.workspace_last_seen)}`}
+              title={exactTime(detail.workspace_last_seen)}
+            >
+              {lastActiveLabel(detail.workspace_last_seen)}
+            </span>
+            <span class="text-bratrax-text-muted">·</span>
+            <span
+              class="font-bold uppercase tracking-[1px]"
+              class:text-bratrax-acid={detail.is_active}
+              class:text-bratrax-text-muted={!detail.is_active}
+            >
+              {detail.is_active ? "Active" : "Not active"} · {detail.account_label}
+            </span>
+          </div>
           <!-- Page-level state pill -->
           <div
-            class="mt-3 inline-block font-mono text-[12px] font-bold uppercase tracking-[1.5px]"
+            class="mt-2 inline-block font-mono text-[12px] font-bold uppercase tracking-[1.5px]"
             style={`${pillStyle(detail.status)} padding: 5px 10px;`}
           >
             {STATUS_ICON[detail.status]}
@@ -252,128 +285,71 @@
         </div>
       </div>
 
-      <!-- Onboarding -->
-      <section
-        class="relative mt-6 border border-bratrax-border bg-bratrax-surface p-5"
-      >
-        <div
-          class="absolute left-0 right-0 top-0 h-1"
-          style={`background: ${onboardingAccent}`}
-        ></div>
-        <h2
-          class="mb-3 font-mono text-[11px] font-bold uppercase tracking-[2px] text-bratrax-text-muted"
-        >
-          Onboarding
-        </h2>
-
-        <div class="flex flex-wrap items-center gap-1 font-mono text-[11px]">
-          {#each STEP_FLOW as step, i}
-            <span
-              class:font-bold={i === stepIndex}
-              class:text-bratrax-acid={i === stepIndex &&
-                detail.onboarding.step !== "error"}
-              class:text-bratrax-text-body={i < stepIndex}
-              class:text-bratrax-text-muted={i > stepIndex}
-            >
-              {i === stepIndex ? "● " : ""}{step}
-            </span>
-            {#if i < STEP_FLOW.length - 1}<span class="text-bratrax-text-muted"
-                >→</span
-              >{/if}
-          {/each}
-          {#if detail.onboarding.step === "error"}
-            <span class="font-bold text-bratrax-tomato">· ✕ error</span>
-          {/if}
-        </div>
-
-        <dl
-          class="mt-4 grid grid-cols-2 gap-x-6 gap-y-1 font-mono text-[11px] sm:grid-cols-3"
-        >
-          <div>
-            <dt class="inline text-bratrax-text-muted">Template:</dt>
-            {detail.onboarding.template_name ?? "—"}
-          </div>
-          <div>
-            <dt class="inline text-bratrax-text-muted">Compile:</dt>
-            {detail.onboarding.compile_status ?? "—"}
-          </div>
-          <div>
-            <dt class="inline text-bratrax-text-muted">Deploy:</dt>
-            {detail.onboarding.deploy_status ?? "—"}
-          </div>
-          <div>
-            <dt class="inline text-bratrax-text-muted">Extraction:</dt>
-            {extractionLabel}
-          </div>
-          {#if detail.onboarding.step_age_hours != null}
-            <div>
-              <dt class="inline text-bratrax-text-muted">Step age:</dt>
-              {Math.round(detail.onboarding.step_age_hours)} hours
-            </div>
-          {/if}
-          <div>
-            <dt class="inline text-bratrax-text-muted">Error:</dt>
-            {detail.onboarding.error_message ?? "—"}
-          </div>
-        </dl>
-      </section>
-
-      <!-- Connections — registry-driven, two columns (primary | optional) -->
-      <section
-        class="relative mt-4 border border-bratrax-border bg-bratrax-surface p-5"
-      >
-        <div
-          class="absolute left-0 right-0 top-0 h-1"
-          style={`background: ${connectionsAccent}`}
-        ></div>
-        <h2
-          class="mb-3 font-mono text-[11px] font-bold uppercase tracking-[2px] text-bratrax-text-muted"
-        >
-          Connections
-        </h2>
-        <div class="grid gap-x-8 gap-y-1 md:grid-cols-2">
-          {#each [primaryIntegrations, optionalIntegrations] as column}
-            <ul class="space-y-1 font-mono text-[11px]">
-              {#each column as integ (integ.id)}
-                {@const conn = connectionByPlatform.get(integ.id)}
-                <li class="flex items-baseline gap-3 py-1">
-                  <span
-                    class={conn
-                      ? "text-bratrax-acid"
-                      : "text-bratrax-text-muted"}
-                  >
-                    {conn ? "✓" : "○"}
-                  </span>
-                  <span
-                    class="w-40 shrink-0 font-bold text-bratrax-text-headline"
-                  >
-                    {integ.display_name}
-                  </span>
-                  <span class="flex-1">
-                    {#if conn}
-                      <span class="text-bratrax-text-body">
-                        {conn.account_name || conn.account_id || "connected"}
-                      </span>
-                      {#if conn.connected_at}
-                        <span class="block text-bratrax-text-muted"
-                          >Connected {fmtDate(conn.connected_at)}</span
-                        >
-                      {/if}
-                    {:else}
-                      <span class="text-bratrax-text-muted"
-                        >— not connected —</span
+      <!-- Team & activity + Subscription -->
+      <div class="mt-6 grid gap-4 md:grid-cols-2">
+        <section class="border border-bratrax-border bg-bratrax-surface p-5">
+          <h2
+            class="mb-3 font-mono text-[11px] font-bold uppercase tracking-[2px] text-bratrax-text-muted"
+          >
+            Team &amp; activity ({detail.team.length})
+          </h2>
+          <ul class="space-y-2 font-mono text-[11px]">
+            {#each teamByActivity as m (m.id)}
+              <li class="flex items-baseline justify-between gap-3">
+                <div class="min-w-0">
+                  <span class="flex items-baseline gap-2">
+                    <span class="truncate text-bratrax-text-headline"
+                      >{m.name || m.email}</span
+                    >
+                    {#if !m.counts_toward_activity}
+                      <span
+                        class="shrink-0 text-[9px] uppercase tracking-[1px] text-bratrax-text-muted"
                       >
+                        {m.role === "super_admin" ? "superadmin" : "Inceptly"} ·
+                        not counted
+                      </span>
                     {/if}
                   </span>
-                </li>
-              {/each}
-            </ul>
-          {/each}
-        </div>
-      </section>
+                  <span class="block truncate text-bratrax-text-muted"
+                    >{m.email} ({m.role})</span
+                  >
+                </div>
+                <div class="shrink-0 text-right">
+                  <span
+                    class="font-bold"
+                    style={m.counts_toward_activity
+                      ? `color: ${lastActiveColor(m.last_active_at)}`
+                      : "color: var(--bratrax-text-muted)"}
+                    title={exactTime(m.last_active_at)}
+                  >
+                    {lastActiveLabel(m.last_active_at)}
+                  </span>
+                </div>
+              </li>
+            {/each}
+          </ul>
 
-      <!-- Subscription + Team -->
-      <div class="mt-4 grid gap-4 md:grid-cols-2">
+          {#if detail.pending_invitations.length}
+            <div class="mt-3 font-mono text-[11px]">
+              <div class="text-bratrax-text-muted">
+                {detail.pending_invitations.length} pending invite{detail
+                  .pending_invitations.length === 1
+                  ? ""
+                  : "s"}:
+              </div>
+              <ul class="mt-1 space-y-0.5">
+                {#each detail.pending_invitations as inv (inv.token)}
+                  <li class="text-bratrax-text-body">
+                    • {inv.email} ({inv.role}, expires {fmtDate(
+                      inv.expires_at,
+                    )})
+                  </li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
+        </section>
+
         <section
           class="relative border border-bratrax-border bg-bratrax-surface p-5"
         >
@@ -417,55 +393,151 @@
             </div>
           </dl>
         </section>
+      </div>
 
-        <section class="border border-bratrax-border bg-bratrax-surface p-5">
+      <!-- Setup: folded to one line once it's done -->
+      {#if setupDone}
+        <div
+          class="mt-4 flex flex-wrap items-center justify-between gap-2 border border-bratrax-border bg-bratrax-surface px-5 py-3 font-mono text-[11px]"
+        >
+          <span class="text-bratrax-text-body">
+            <span class="text-bratrax-acid">✓</span> Setup complete · {connectedCount}
+            of {primaryIntegrations.length + optionalIntegrations.length} integrations
+            connected{detail.onboarding.template_name
+              ? ` · template ${detail.onboarding.template_name}`
+              : ""}
+          </span>
+          <button
+            type="button"
+            on:click={() => (showSetup = !showSetup)}
+            class="text-bratrax-acid underline"
+          >
+            {showSetup ? "Hide details" : "Show details"}
+          </button>
+        </div>
+      {/if}
+
+      {#if !setupDone || showSetup}
+        <!-- Onboarding -->
+        <section
+          class="relative mt-4 border border-bratrax-border bg-bratrax-surface p-5"
+        >
+          <div
+            class="absolute left-0 right-0 top-0 h-1"
+            style={`background: ${onboardingAccent}`}
+          ></div>
           <h2
             class="mb-3 font-mono text-[11px] font-bold uppercase tracking-[2px] text-bratrax-text-muted"
           >
-            Team ({detail.team.length})
+            Onboarding
           </h2>
-          <ul class="space-y-1 font-mono text-[11px]">
-            {#each detail.team as m (m.id)}
-              <li class="flex items-center justify-between gap-2">
-                <span class="text-bratrax-text-headline"
-                  >{m.name || m.email}</span
-                >
-                <span class="text-bratrax-text-muted">{m.email} ({m.role})</span
-                >
-              </li>
-            {/each}
-          </ul>
 
-          {#if detail.pending_invitations.length}
-            <div class="mt-3 font-mono text-[11px]">
-              <div class="text-bratrax-text-muted">
-                {detail.pending_invitations.length} pending invite{detail
-                  .pending_invitations.length === 1
-                  ? ""
-                  : "s"}:
+          <div class="flex flex-wrap items-center gap-1 font-mono text-[11px]">
+            {#each STEP_FLOW as step, i}
+              <span
+                class:font-bold={i === stepIndex}
+                class:text-bratrax-acid={i === stepIndex &&
+                  detail.onboarding.step !== "error"}
+                class:text-bratrax-text-body={i < stepIndex}
+                class:text-bratrax-text-muted={i > stepIndex}
+              >
+                {i === stepIndex ? "● " : ""}{step}
+              </span>
+              {#if i < STEP_FLOW.length - 1}<span
+                  class="text-bratrax-text-muted">→</span
+                >{/if}
+            {/each}
+            {#if detail.onboarding.step === "error"}
+              <span class="font-bold text-bratrax-tomato">· ✕ error</span>
+            {/if}
+          </div>
+
+          <dl
+            class="mt-4 grid grid-cols-2 gap-x-6 gap-y-1 font-mono text-[11px] sm:grid-cols-3"
+          >
+            <div>
+              <dt class="inline text-bratrax-text-muted">Template:</dt>
+              {detail.onboarding.template_name ?? "—"}
+            </div>
+            <div>
+              <dt class="inline text-bratrax-text-muted">Compile:</dt>
+              {detail.onboarding.compile_status ?? "—"}
+            </div>
+            <div>
+              <dt class="inline text-bratrax-text-muted">Deploy:</dt>
+              {detail.onboarding.deploy_status ?? "—"}
+            </div>
+            <div>
+              <dt class="inline text-bratrax-text-muted">Extraction:</dt>
+              {extractionLabel}
+            </div>
+            {#if detail.onboarding.step_age_hours != null}
+              <div>
+                <dt class="inline text-bratrax-text-muted">Step age:</dt>
+                {Math.round(detail.onboarding.step_age_hours)} hours
               </div>
-              <ul class="mt-1 space-y-0.5">
-                {#each detail.pending_invitations as inv (inv.token)}
-                  <li class="text-bratrax-text-body">
-                    • {inv.email} ({inv.role}, expires {fmtDate(
-                      inv.expires_at,
-                    )})
+            {/if}
+            <div>
+              <dt class="inline text-bratrax-text-muted">Error:</dt>
+              {detail.onboarding.error_message ?? "—"}
+            </div>
+          </dl>
+        </section>
+
+        <!-- Connections — registry-driven, two columns (primary | optional) -->
+        <section
+          class="relative mt-4 border border-bratrax-border bg-bratrax-surface p-5"
+        >
+          <div
+            class="absolute left-0 right-0 top-0 h-1"
+            style={`background: ${connectionsAccent}`}
+          ></div>
+          <h2
+            class="mb-3 font-mono text-[11px] font-bold uppercase tracking-[2px] text-bratrax-text-muted"
+          >
+            Connections
+          </h2>
+          <div class="grid gap-x-8 gap-y-1 md:grid-cols-2">
+            {#each [primaryIntegrations, optionalIntegrations] as column}
+              <ul class="space-y-1 font-mono text-[11px]">
+                {#each column as integ (integ.id)}
+                  {@const conn = connectionByPlatform.get(integ.id)}
+                  <li class="flex items-baseline gap-3 py-1">
+                    <span
+                      class={conn
+                        ? "text-bratrax-acid"
+                        : "text-bratrax-text-muted"}
+                    >
+                      {conn ? "✓" : "○"}
+                    </span>
+                    <span
+                      class="w-40 shrink-0 font-bold text-bratrax-text-headline"
+                    >
+                      {integ.display_name}
+                    </span>
+                    <span class="flex-1">
+                      {#if conn}
+                        <span class="text-bratrax-text-body">
+                          {conn.account_name || conn.account_id || "connected"}
+                        </span>
+                        {#if conn.connected_at}
+                          <span class="block text-bratrax-text-muted"
+                            >Connected {fmtDate(conn.connected_at)}</span
+                          >
+                        {/if}
+                      {:else}
+                        <span class="text-bratrax-text-muted"
+                          >— not connected —</span
+                        >
+                      {/if}
+                    </span>
                   </li>
                 {/each}
               </ul>
-            </div>
-          {/if}
-
-          <div
-            class="mt-4 border-t border-dashed border-bratrax-border pt-3 font-mono text-[11px] text-bratrax-text-muted"
-          >
-            Last sign-in (any user):
-            <span class:text-bratrax-lavender={!detail.workspace_last_seen}>
-              {relativeTime(detail.workspace_last_seen)}
-            </span>
+            {/each}
           </div>
         </section>
-      </div>
+      {/if}
 
       <!-- Email automations + Email history (Phase 4c sections) -->
       <ClientEmailAutomations {clientId} />

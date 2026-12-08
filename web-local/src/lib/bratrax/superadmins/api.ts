@@ -287,55 +287,30 @@ export interface SuperadminClientRow {
   // --- CRM redesign: single computed status + supporting signals -----------
   status: ClientStatus;
   status_sub_label: string | null;
+  // When the client's own people last used the app. Superadmin visits and
+  // @inceptly.com users never count (superadmins.py _workspace_last_active_sql).
   workspace_last_seen: string | null;
   subscription_ends_at: string | null;
   subscription_renews_at: string | null;
+  // --- Active / Not active split (superadmins.py account_state) -----------
+  // Active = setup finished and the client still has access.
+  is_active: boolean;
+  // "Paid" | "Free" when active; otherwise why not: "Setting up", "Expired",
+  // "Cancelled", "Past due" or "Unpaid".
+  account_label: string;
+  // Set when setup failed or stalled; drives the red flag on /clients.
+  setup_problem: string | null;
 }
 
-export interface ClientFilters {
-  step?: string[];
-  subscription_status?: string[];
-  status?: ClientStatus[];
-  paid?: "true" | "false";
-  search?: string;
-  stuck_hours?: number;
-}
-
-function buildClientsQuery(filters?: ClientFilters): string {
-  if (!filters) return "";
-  const qs = new URLSearchParams();
-  filters.step?.forEach((s) => qs.append("step", s));
-  filters.subscription_status?.forEach((s) =>
-    qs.append("subscription_status", s),
-  );
-  filters.status?.forEach((s) => qs.append("status", s));
-  if (filters.paid) qs.set("paid", filters.paid);
-  if (filters.search) qs.set("search", filters.search);
-  if (filters.stuck_hours != null)
-    qs.set("stuck_hours", String(filters.stuck_hours));
-  const s = qs.toString();
-  return s ? `?${s}` : "";
-}
-
-export function listAllClients(
-  filters?: ClientFilters,
-): Promise<{ clients: SuperadminClientRow[] }> {
-  return apiFetch(`/bratrax/superadmins/clients${buildClientsQuery(filters)}`);
+export function listAllClients(): Promise<{
+  clients: SuperadminClientRow[];
+}> {
+  return apiFetch("/bratrax/superadmins/clients");
 }
 
 // ---------------------------------------------------------------------------
-// CRM dashboard — summary tiles + per-client detail.
+// CRM dashboard — per-client detail.
 // ---------------------------------------------------------------------------
-
-export interface ClientsSummary {
-  total: number;
-  // status IN (needs_handoff, stuck, error)
-  needs_attention: number;
-  // status === healthy
-  healthy: number;
-  // status IN (cancelled, expired)
-  cancelled_or_expired: number;
-}
 
 // One supported-integration descriptor from the backend connector registry.
 // `id` matches the platform string in connected_platforms — the detail view
@@ -344,10 +319,6 @@ export interface SupportedIntegration {
   id: string;
   display_name: string;
   category: "primary" | "optional";
-}
-
-export function getClientsSummary(): Promise<ClientsSummary> {
-  return apiFetch("/bratrax/superadmins/clients/summary");
 }
 
 export interface ClientConnection {
@@ -363,6 +334,11 @@ export interface ClientTeamMember {
   name: string;
   role: string;
   created_at: string | null;
+  // Latest of last use and last login.
+  last_active_at: string | null;
+  // False for superadmins and @inceptly.com users: their visits don't count
+  // as the client using the app.
+  counts_toward_activity: boolean;
 }
 
 export interface ClientPendingInvite {
@@ -387,6 +363,8 @@ export interface ClientDetail {
   // --- CRM redesign: single computed status + supporting signals -----------
   status: ClientStatus;
   status_sub_label: string | null;
+  is_active: boolean;
+  account_label: string;
   workspace_last_seen: string | null;
   subscription_ends_at: string | null;
   subscription_renews_at: string | null;
@@ -728,7 +706,12 @@ export interface DirectoryMembersResponse {
 }
 
 export function listDirectoryMembers(
-  params: { q?: string; converted?: boolean; limit?: number; offset?: number } = {},
+  params: {
+    q?: string;
+    converted?: boolean;
+    limit?: number;
+    offset?: number;
+  } = {},
 ): Promise<DirectoryMembersResponse> {
   const qs = new URLSearchParams();
   if (params.q) qs.set("q", params.q);
@@ -736,5 +719,7 @@ export function listDirectoryMembers(
   if (params.limit != null) qs.set("limit", String(params.limit));
   if (params.offset != null) qs.set("offset", String(params.offset));
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
-  return apiFetch<DirectoryMembersResponse>(`/bratrax/superadmins/members${suffix}`);
+  return apiFetch<DirectoryMembersResponse>(
+    `/bratrax/superadmins/members${suffix}`,
+  );
 }
