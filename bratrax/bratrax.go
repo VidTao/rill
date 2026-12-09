@@ -312,6 +312,11 @@ func RegisterHandlers(mux *http.ServeMux, logger *zap.Logger, ensureReady Ensure
 			}
 		})))
 
+	// Visit-context script (ctx_script.go): loaded by every public page, including
+	// bratrax-stores, so it lives at one root URL served from the binary.
+	observability.MuxHandle(mux, "GET /bx-ctx.js",
+		observability.Middleware("bratrax", logger, http.HandlerFunc(serveCtxScript)))
+
 	// Marketing pages: serve the GitHub-authored HTML as the actual top-level
 	// document so crawlers, social-media unfurlers, and the browser tab title
 	// see per-page <meta>/<title> tags from the page itself (previously
@@ -353,7 +358,9 @@ func RegisterHandlers(mux *http.ServeMux, logger *zap.Logger, ensureReady Ensure
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", cacheControl)
-			if _, writeErr := w.Write(body); writeErr != nil {
+			// The GitHub HTML is authored elsewhere; add the visit-context
+			// script here so every marketing page loads it (ctx_script.go).
+			if _, writeErr := w.Write(withCtxScript(body)); writeErr != nil {
 				logger.Debug("marketing page write failed", zap.Error(writeErr))
 			}
 		}
