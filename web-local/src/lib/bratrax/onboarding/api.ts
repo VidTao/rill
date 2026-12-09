@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import { runtime } from "@rilldata/web-common/runtime-client/runtime-store";
 import { shopifyAuthHeader } from "../shopify-app-bridge";
+import { buildAcquisition, markAcquisitionSent } from "../acquisition";
 
 function getBaseUrl(): string {
   return get(runtime).host;
@@ -322,11 +323,19 @@ export async function onboardStart(
   if (options.signupSource) {
     body.signup_source = options.signupSource;
   }
-  return apiFetch<OnboardStartResult>("/bratrax/onboard/start", {
+  // How this browser found us (lib/bratrax/acquisition.ts), for every caller:
+  // /signup, invites, signup links, Shopify connect and Start attribution.
+  const acquisition = buildAcquisition();
+  if (acquisition) {
+    body.acquisition = acquisition;
+  }
+  const result = await apiFetch<OnboardStartResult>("/bratrax/onboard/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+  markAcquisitionSent(result.client_id);
+  return result;
 }
 
 // Public, unauthenticated. Called on blur of the company-name input on

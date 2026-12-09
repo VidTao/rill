@@ -50,6 +50,8 @@
     bratraxIsDemo,
   } from "$lib/bratrax/auth-store";
   import { bratraxLogout } from "$lib/bratrax/auth";
+  import { noteSessionUser, trackSpaNavigation } from "$lib/bratrax/acquisition";
+  import { afterNavigate } from "$app/navigation";
   import {
     clearEmbeddedToken,
     isShopifyEmbedded,
@@ -189,6 +191,14 @@
   // which render with full chrome but are still inside Shopify's frame. Sticky
   // for the session, so it's safe to read once rather than reactively.
   const shopifyEmbedded = isShopifyEmbedded();
+
+  // Visit context (lib/bratrax/acquisition.ts): /bx-ctx.js records full page
+  // loads; in-app changes between /signup, /login and /try-demo are recorded
+  // here. Staff browsers stop recording.
+  afterNavigate(({ type }) => {
+    if (type !== "enter") trackSpaNavigation();
+  });
+  $: noteSessionUser($bratraxUser);
 
   // Role-based nav visibility. The DB-side enum is super_admin / admin / viewer.
   $: role = $bratraxUser?.role ?? null;

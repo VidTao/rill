@@ -179,6 +179,13 @@
       })();
     </script>
 
+    <!--
+      Visit context: remembers how this browser first reached bratrax.com, sent
+      with the signup (lib/bratrax/acquisition.ts). Served by the Go binary
+      (rill/bratrax/ctx_script.go); records public pages only.
+    -->
+    <script src="/bx-ctx.js" defer></script>
+
     <title>Bratrax — D2C Attribution Analytics for the AI Era</title>
     <meta name="description" content="Attribution analytics for D2C brands. Flat pricing that doesn't scale with revenue, data you own and can export, and an open layer for your own AI." />
 
