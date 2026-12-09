@@ -26,7 +26,7 @@
   let search = "";
 
   // --- Sorting ---------------------------------------------------------------
-  type SortKey = "company" | "account" | "last_active" | "users" | "signed_up";
+  type SortKey = "company" | "account" | "last_active" | "source" | "users" | "signed_up";
   let sortKey: SortKey = "last_active";
   let sortDir: "asc" | "desc" = "desc";
 
@@ -67,7 +67,7 @@
     } else {
       sortKey = key;
       // Text columns read naturally A→Z; numbers and dates newest/largest first.
-      sortDir = key === "company" || key === "account" ? "asc" : "desc";
+      sortDir = key === "company" || key === "account" || key === "source" ? "asc" : "desc";
     }
   }
 
@@ -84,6 +84,10 @@
         return c.account_label;
       case "last_active":
         return time(c.workspace_last_seen);
+      case "source":
+        // Unknown sorts last either way round would need a second key; "~"
+        // keeps it after every label when ascending, which is the default.
+        return (c.acquisition_label ?? "~").toLowerCase();
       case "users":
         return c.user_count;
       case "signed_up":
@@ -290,6 +294,14 @@
           </button>
           <button
             type="button"
+            class="px-3 py-3 text-left"
+            on:click={() => setSort("source")}
+            title="How they found us (first visit)"
+          >
+            Source {arrow("source")}
+          </button>
+          <button
+            type="button"
             class="px-3 py-3 text-right"
             on:click={() => setSort("users")}
           >
@@ -384,6 +396,27 @@
               title={exactTime(c.workspace_last_seen)}
             >
               {lastActiveLabel(c.workspace_last_seen)}
+            </div>
+
+            <!-- source: how they found us -->
+            <div
+              class="min-w-0 px-3 py-3 font-mono text-[11px]"
+              title={c.acquisition_label
+                ? `${c.acquisition_label}${c.acquisition_channel_label ? ` · ${c.acquisition_channel_label}` : ""}`
+                : "Not known (signed up before tracking began)"}
+            >
+              {#if c.acquisition_label}
+                <div class="truncate font-bold text-bratrax-text-headline">
+                  {c.acquisition_label}
+                </div>
+                {#if c.acquisition_channel_label}
+                  <div class="truncate text-bratrax-text-muted">
+                    {c.acquisition_channel_label}
+                  </div>
+                {/if}
+              {:else}
+                <span class="text-bratrax-text-muted">—</span>
+              {/if}
             </div>
 
             <!-- users -->
@@ -507,10 +540,10 @@
 {/if}
 
 <style>
-  /* stripe / company / account / last active / users / signed up / overflow */
+  /* stripe / company / account / last active / source / users / signed up / overflow */
   .client-row {
     display: grid;
-    grid-template-columns: 4px 1fr 125px 170px 100px 140px 56px;
+    grid-template-columns: 4px 1fr 125px 170px 150px 100px 140px 56px;
     align-items: center;
   }
 </style>

@@ -300,6 +300,12 @@ export interface SuperadminClientRow {
   account_label: string;
   // Set when setup failed or stalled; drives the red flag on /clients.
   setup_problem: string | null;
+  // --- How they found us (server/helpers/acquisition.py list_fields) -------
+  // Null when nothing is known (signed up before tracking began). Sub-stores
+  // inherit their main store's value.
+  acquisition_bucket: AcquisitionBucket | null;
+  acquisition_label: string | null; // short: "Stores", "Organic search"
+  acquisition_channel_label: string | null; // e.g. "Google", "Direct / unknown"
 }
 
 export function listAllClients(): Promise<{
@@ -350,6 +356,114 @@ export interface ClientPendingInvite {
   created_at: string | null;
 }
 
+// --- How they found us (server/helpers/acquisition.py summarize) -----------
+
+export type AcquisitionBucket =
+  | "ai_connector"
+  | "shopify_app_store"
+  | "invite"
+  | "signup_link"
+  | "stores"
+  | "seo_pages"
+  | "organic_search"
+  | "ai_assistant"
+  | "paid_search"
+  | "paid_social"
+  | "social"
+  | "email"
+  | "blog"
+  | "shopify_listing"
+  | "campaign"
+  | "referral"
+  | "direct"
+  | "unknown";
+
+export type AcquisitionFlag =
+  | "internal_browser"
+  | "staff_user"
+  | "prior_signup"
+  | "script_missing"
+  | "reuse_capture"
+  | "inherited"
+  | "backfilled";
+
+export interface AcquisitionTouch {
+  at: string | null;
+  path: string;
+  surface: string;
+  surface_label: string;
+  referrer: string | null;
+  referrer_host: string | null;
+  channel: string;
+  channel_label: string;
+  channel_detail: string | null;
+  campaign: Record<string, string> | null;
+  // Our own page that linked to `path` but ran no script (e.g. a cached Stores page).
+  linked_from: string | null;
+}
+
+export interface AcquisitionPathStep {
+  at: string | null;
+  path: string;
+  surface: string;
+  surface_label: string;
+  session_start: boolean;
+  referrer_host: string | null;
+  channel_label?: string;
+  channel_detail?: string | null;
+  // Set when this page was reached through a Stores CTA (utm_source=stores).
+  cta: { campaign: string; content: string } | null;
+}
+
+export interface ClientAcquisition {
+  // captured: this client's own row; inherited: a multi-store sibling's;
+  // not_captured: no row (reason before_tracking | missing); unavailable: error.
+  status: "captured" | "inherited" | "not_captured" | "unavailable";
+  reason?: string | null;
+  rules_version?: number;
+  bucket?: AcquisitionBucket;
+  bucket_label?: string;
+  channel?: string;
+  channel_label?: string;
+  channel_detail?: string | null;
+  entry_route?: string;
+  entry_route_label?: string;
+  headline?: string;
+  first_touch?: AcquisitionTouch | null;
+  last_touch?: AcquisitionTouch | null;
+  path?: AcquisitionPathStep[];
+  path_omitted?: number;
+  stats?: {
+    page_views: number | null;
+    sessions: number | null;
+    first_seen_at: string | null;
+    minutes_to_signup: number | null;
+    days_to_signup: number | null;
+  };
+  seo_surfaces?: string[];
+  flags?: AcquisitionFlag[];
+  signup_source?: string | null;
+  inherited_from?: { client_id: string; company_name: string | null } | null;
+  prior_signup?: { client_id: string; company_name: string | null } | null;
+  directory_member?: {
+    source: string;
+    signup_page: string;
+    store_url: string;
+    country: string;
+    created_at: string | null;
+    converted_at: string | null;
+  } | null;
+  context?: {
+    country: string | null;
+    device: string | null;
+    browser: string | null;
+    os: string | null;
+    visitor_tz: string | null;
+    ga_client_id: string | null;
+    captured_at: string | null;
+  };
+}
+
 export interface ClientDetail {
   client_id: string;
   company_name: string;
@@ -394,6 +508,10 @@ export interface ClientDetail {
   team: ClientTeamMember[];
   pending_invitations: ClientPendingInvite[];
   connected_platforms_oauth: string[];
+  // rill_clients.signup_source: AI connector / Shopify App Store entry, else null.
+  signup_source?: string | null;
+  // How they found us; absent on an API from before it existed.
+  acquisition?: ClientAcquisition;
 }
 
 export function getClientDetail(clientId: string): Promise<ClientDetail> {

@@ -10,6 +10,7 @@
   } from "$lib/bratrax/superadmins/api";
   import ClientEmailAutomations from "$lib/bratrax/superadmins/ClientEmailAutomations.svelte";
   import ClientEmailHistory from "$lib/bratrax/superadmins/ClientEmailHistory.svelte";
+  import ClientAcquisition from "$lib/bratrax/superadmins/ClientAcquisition.svelte";
   import {
     exactTime,
     lastActiveColor,
@@ -285,8 +286,13 @@
         </div>
       </div>
 
+      <!-- How they found us -->
+      <div class="mt-6">
+        <ClientAcquisition acquisition={detail.acquisition} />
+      </div>
+
       <!-- Team & activity + Subscription -->
-      <div class="mt-6 grid gap-4 md:grid-cols-2">
+      <div class="mt-4 grid gap-4 md:grid-cols-2">
         <section class="border border-bratrax-border bg-bratrax-surface p-5">
           <h2
             class="mb-3 font-mono text-[11px] font-bold uppercase tracking-[2px] text-bratrax-text-muted"
